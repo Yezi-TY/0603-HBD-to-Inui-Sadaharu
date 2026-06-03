@@ -1,0 +1,1422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>烤肉王子 - 乾汁大作战 | 乾贞治生日快乐</title>
+    <style>
+        :root { --bg: #1a0a00; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a0a00;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            font-family: 'Arial', 'Microsoft YaHei', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        #game-wrapper {
+            position: relative;
+            width: 480px;
+            height: 800px;
+            max-width: 100vw;
+            max-height: 100vh;
+            aspect-ratio: 3/5;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow:
+                0 0 40px rgba(255, 140, 30, 0.5),
+                0 0 80px rgba(255, 100, 20, 0.3),
+                0 0 120px rgba(200, 60, 10, 0.2),
+                0 0 0 4px #3a1a00,
+                0 0 0 8px #1a0800;
+        }
+        @media (max-width: 500px) {
+            #game-wrapper {
+                width: 100vw;
+                height: auto;
+                aspect-ratio: 3/5;
+                border-radius: 0;
+                box-shadow: none;
+            }
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: inherit;
+            cursor: pointer;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+            border-radius: inherit;
+        }
+        #ui-overlay > * { pointer-events: auto; }
+        .mobile-controls {
+            display: none;
+            position: absolute;
+            bottom: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            gap: 60px;
+            z-index: 10;
+            pointer-events: auto;
+        }
+        @media (max-width: 768px) {
+            .mobile-controls { display: flex; }
+        }
+        .mobile-btn {
+            width: 70px;
+            height: 70px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            color: #fff;
+            font-size: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background 0.15s;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .mobile-btn:active {
+            background: rgba(255, 180, 60, 0.4);
+            border-color: rgba(255, 180, 60, 0.7);
+        }
+        .mobile-btn:focus { outline: none; }
+    </style>
+</head>
+<body>
+    <div id="game-wrapper">
+        <canvas id="gameCanvas"></canvas>
+        <div id="ui-overlay"></div>
+        <div class="mobile-controls" id="mobileControls">
+            <button class="mobile-btn" id="btnLeft" aria-label="左移">◀</button>
+            <button class="mobile-btn" id="btnRight" aria-label="右移">▶</button>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const wrapper = document.getElementById('game-wrapper');
+            const btnLeft = document.getElementById('btnLeft');
+            const btnRight = document.getElementById('btnRight');
+            const mobileControls = document.getElementById('mobileControls');
+
+            const GAME_WIDTH = 480;
+            const GAME_HEIGHT = 800;
+            const TARGET_SCORE = 70;
+            const PLAYER_WIDTH = 90;
+            const PLAYER_HEIGHT = 70;
+            const PLAYER_Y = GAME_HEIGHT - 140;
+            const PLATE_WIDTH = 60;
+            const PLATE_HEIGHT = 50;
+            const JUICE_WIDTH = 40;
+            const JUICE_HEIGHT = 55;
+            const BASE_FALL_SPEED = 2.2;
+            const SPEED_INCREMENT = 0.04;
+            const SPAWN_INTERVAL_BASE = 35;
+            const SPAWN_INTERVAL_MIN = 16;
+
+            // ==================== 修改1：乾汁名称 ====================
+            const JUICE_TYPES = [
+                { name: '蔬菜汁', color: '#5cb830', liquidColor: '#7de03a', cupType: 'glass', order: 1 },
+                { name: '处罚茶', color: '#c0392b', liquidColor: '#e74c3c', cupType: 'glass', order: 2 },
+                { name: '咖啡', color: '#6b3a20', liquidColor: '#8b5a3c', cupType: 'coffee', order: 3 },
+                { name: '可乐', color: '#5c3317', liquidColor: '#7d4428', cupType: 'glass', order: 4 },
+                { name: '终极乾汁', color: '#2471a3', liquidColor: '#3498db', cupType: 'glass', order: 5 },
+            ];
+
+            const STATE = {
+                LOADING: 'loading',
+                TITLE: 'title',
+                PLAYING: 'playing',
+                FAIL_ANIM: 'fail_anim',
+                WIN_ANIM: 'win_anim',
+                GAME_OVER: 'game_over',
+                VICTORY: 'victory',
+            };
+
+            let gameState = STATE.TITLE;
+            let score = 0;
+            let playerX = GAME_WIDTH / 2;
+            let targetPlayerX = GAME_WIDTH / 2;
+            let fallSpeed = BASE_FALL_SPEED;
+            let spawnTimer = 0;
+            let spawnInterval = SPAWN_INTERVAL_BASE;
+            let shakeTimer = 0;
+            let shakeIntensity = 0;
+            let frameCount = 0;
+            let particles = [];
+            let fallingItems = [];
+            let failAnimTimer = 0;
+            let failAnimDuration = 120;
+            let winAnimTimer = 0;
+            let winAnimDuration = 200;
+            let titleBounce = 0;
+            let comboCount = 0;
+            let comboTimer = 0;
+            let sparkles = [];
+            let screenFlash = 0;
+            let screenFlashColor = '';
+            let caughtJuiceItem = null;
+
+            let unlockedJuiceIndices = [0];
+            let lastUnlockScore = 0;
+            let unlockNotifyTimer = 0;
+            let unlockNotifyText = '';
+            let forceSpawnJuiceType = -1;
+
+            let keysPressed = {};
+            let mouseInCanvas = false;
+            let mouseX = GAME_WIDTH / 2;
+            let touchActive = false;
+            let touchX = GAME_WIDTH / 2;
+            let mobileLeftPressed = false;
+            let mobileRightPressed = false;
+
+            // ==================== 烟花系统 ====================
+            let fireworks = [];
+            function createFirework(x, y, color) {
+                const pts = [];
+                const count = 35 + Math.random() * 25;
+                for (let i = 0; i < count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 2 + Math.random() * 5;
+                    pts.push({
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        life: 35 + Math.random() * 25,
+                        maxLife: 60,
+                        size: 1.5 + Math.random() * 2.5,
+                        color: color
+                    });
+                }
+                return { x, y, particles: pts, exploded: true, dead: false };
+            }
+            function updateFireworks() {
+                for (let i = fireworks.length - 1; i >= 0; i--) {
+                    const fw = fireworks[i];
+                    let allDead = true;
+                    for (const p of fw.particles) {
+                        p.x += p.vx;
+                        p.y += p.vy;
+                        p.vy += 0.12;
+                        p.vx *= 0.97;
+                        p.life--;
+                        if (p.life > 0) allDead = false;
+                    }
+                    if (allDead) fw.dead = true;
+                    if (fw.dead) fireworks.splice(i, 1);
+                }
+            }
+            function drawFireworks(ctx) {
+                for (const fw of fireworks) {
+                    for (const p of fw.particles) {
+                        const alpha = Math.max(0, p.life / p.maxLife);
+                        ctx.globalAlpha = alpha;
+                        ctx.fillStyle = p.color;
+                        ctx.beginPath();
+                        ctx.arc(fw.x + p.x, fw.y + p.y, p.size, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+                ctx.globalAlpha = 1;
+            }
+
+            // ==================== BGM：生日快乐歌 ====================
+            const HAPPY_BIRTHDAY = [
+                { n: 392.00, d: 0.28 }, { n: 392.00, d: 0.28 }, { n: 440.00, d: 0.55 }, { n: 392.00, d: 0.55 },
+                { n: 523.25, d: 0.55 }, { n: 493.88, d: 1.1 },
+                { n: 392.00, d: 0.28 }, { n: 392.00, d: 0.28 }, { n: 440.00, d: 0.55 }, { n: 392.00, d: 0.55 },
+                { n: 587.33, d: 0.55 }, { n: 523.25, d: 1.1 },
+                { n: 392.00, d: 0.28 }, { n: 392.00, d: 0.28 }, { n: 783.99, d: 0.55 }, { n: 659.25, d: 0.55 },
+                { n: 523.25, d: 0.55 }, { n: 493.88, d: 0.55 }, { n: 440.00, d: 1.1 },
+                { n: 698.46, d: 0.28 }, { n: 698.46, d: 0.28 }, { n: 659.25, d: 0.55 }, { n: 523.25, d: 0.55 },
+                { n: 587.33, d: 0.55 }, { n: 523.25, d: 1.1 }
+            ];
+            let bgmPlaying = false;
+            let nextBGMTime = 0;
+            let bgmTimerId = null;
+
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            let audioCtx = null;
+
+            function initAudio() {
+                if (!audioCtx && AudioCtx) {
+                    try { audioCtx = new AudioCtx(); } catch (e) { audioCtx = null; }
+                }
+            }
+
+            function playBeep(freq, duration, type, vol) {
+                if (!audioCtx) return;
+                try {
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = type || 'square';
+                    osc.frequency.value = freq;
+                    gain.gain.setValueAtTime(vol || 0.08, audioCtx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start();
+                    osc.stop(audioCtx.currentTime + duration);
+                } catch (e) {}
+            }
+
+            function sfxCatch() { playBeep(700, 0.08, 'square', 0.06); playBeep(950, 0.06, 'square', 0.04); }
+            function sfxUnlock() { playBeep(440, 0.15, 'square', 0.08); playBeep(660, 0.2, 'square', 0.07); }
+            function sfxFail() { playBeep(80, 0.5, 'sawtooth', 0.12); playBeep(50, 0.6, 'triangle', 0.1); }
+            function sfxWin() {
+                playBeep(523, 0.12, 'square', 0.07);
+                setTimeout(() => playBeep(659, 0.12, 'square', 0.07), 120);
+                setTimeout(() => playBeep(784, 0.12, 'square', 0.07), 240);
+                setTimeout(() => playBeep(1047, 0.3, 'square', 0.09), 360);
+            }
+            function sfxJuiceMiss() { playBeep(350, 0.1, 'triangle', 0.05); }
+
+            function playBGM() {
+                if (!audioCtx || bgmPlaying) return;
+                bgmPlaying = true;
+                scheduleBGM();
+            }
+            function scheduleBGM() {
+                if (!bgmPlaying || !audioCtx) return;
+                const now = audioCtx.currentTime;
+                if (nextBGMTime < now + 0.5) {
+                    if (nextBGMTime < now) nextBGMTime = now + 0.1;
+                    let t = nextBGMTime;
+                    for (const note of HAPPY_BIRTHDAY) {
+                        const osc = audioCtx.createOscillator();
+                        const gain = audioCtx.createGain();
+                        osc.type = 'sine';
+                        osc.frequency.value = note.n;
+                        gain.gain.setValueAtTime(0.07, t);
+                        gain.gain.exponentialRampToValueAtTime(0.001, t + note.d - 0.06);
+                        osc.connect(gain);
+                        gain.connect(audioCtx.destination);
+                        osc.start(t);
+                        osc.stop(t + note.d);
+                        t += note.d;
+                    }
+                    nextBGMTime = t + 0.9;
+                }
+                bgmTimerId = setTimeout(scheduleBGM, 400);
+            }
+            function stopBGM() {
+                bgmPlaying = false;
+                nextBGMTime = 0;
+                if (bgmTimerId) { clearTimeout(bgmTimerId); bgmTimerId = null; }
+            }
+
+            function resizeCanvas() {
+                const rect = wrapper.getBoundingClientRect();
+                const scale = Math.min(rect.width / GAME_WIDTH, rect.height / GAME_HEIGHT);
+                canvas.width = GAME_WIDTH;
+                canvas.height = GAME_HEIGHT;
+                canvas.style.width = (GAME_WIDTH * scale) + 'px';
+                canvas.style.height = (GAME_HEIGHT * scale) + 'px';
+            }
+
+            function spawnParticles(x, y, count, color, spread, life, size) {
+                for (let i = 0; i < count; i++) {
+                    particles.push({
+                        x, y,
+                        vx: (Math.random() - 0.5) * (spread || 3) * 2,
+                        vy: (Math.random() - 0.5) * (spread || 3) * 2 - Math.random() * 4,
+                        life: (life || 25) + Math.random() * 15,
+                        maxLife: (life || 25) + 15,
+                        color,
+                        size: (size || 3) * (0.5 + Math.random()),
+                    });
+                }
+            }
+            function spawnSparkles(x, y, count) {
+                for (let i = 0; i < count; i++) {
+                    sparkles.push({
+                        x: x + (Math.random() - 0.5) * 30,
+                        y: y + (Math.random() - 0.5) * 30,
+                        life: 20 + Math.random() * 25,
+                        maxLife: 45,
+                        size: 2 + Math.random() * 3,
+                    });
+                }
+            }
+            function updateParticles() {
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+                    if (p.life <= 0) particles.splice(i, 1);
+                }
+                for (let i = sparkles.length - 1; i >= 0; i--) {
+                    if (--sparkles[i].life <= 0) sparkles.splice(i, 1);
+                }
+            }
+            function drawParticles(ctx) {
+                for (const p of particles) {
+                    const alpha = Math.max(0, p.life / p.maxLife);
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                for (const s of sparkles) {
+                    const alpha = Math.max(0, s.life / s.maxLife);
+                    ctx.globalAlpha = alpha;
+                    ctx.fillStyle = '#ffd700';
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.globalAlpha = 1;
+            }
+
+            function createPlateItem() {
+                const margin = 30;
+                const x = margin + Math.random() * (GAME_WIDTH - margin * 2);
+                return {
+                    type: 'plate', x, y: -PLATE_HEIGHT,
+                    width: PLATE_WIDTH, height: PLATE_HEIGHT,
+                    speed: fallSpeed + Math.random() * 1.2,
+                    rotation: (Math.random() - 0.5) * 0.4,
+                    rotSpeed: (Math.random() - 0.5) * 0.03,
+                    wobble: Math.random() * Math.PI * 2,
+                    wobbleSpeed: 0.02 + Math.random() * 0.04,
+                    wobbleAmp: 0.4 + Math.random() * 1.2,
+                };
+            }
+            function createJuiceItem(juiceTypeIndex) {
+                const margin = 40;
+                const x = margin + Math.random() * (GAME_WIDTH - margin * 2);
+                return {
+                    type: 'juice', x, y: -JUICE_HEIGHT,
+                    width: JUICE_WIDTH, height: JUICE_HEIGHT,
+                    speed: fallSpeed * 0.8,
+                    rotation: 0, rotSpeed: 0,
+                    wobble: Math.random() * Math.PI * 2,
+                    wobbleSpeed: 0.015,
+                    wobbleAmp: 0.6,
+                    juiceTypeIndex,
+                    glowPulse: 0,
+                };
+            }
+
+            function resetGame() {
+                score = 0;
+                playerX = GAME_WIDTH / 2;
+                targetPlayerX = GAME_WIDTH / 2;
+                fallSpeed = BASE_FALL_SPEED;
+                spawnTimer = 0;
+                spawnInterval = SPAWN_INTERVAL_BASE;
+                unlockedJuiceIndices = [0];
+                lastUnlockScore = 0;
+                unlockNotifyTimer = 0;
+                unlockNotifyText = '';
+                forceSpawnJuiceType = -1;
+                shakeTimer = 0;
+                shakeIntensity = 0;
+                particles = [];
+                fallingItems = [];
+                failAnimTimer = 0;
+                winAnimTimer = 0;
+                comboCount = 0;
+                comboTimer = 0;
+                sparkles = [];
+                screenFlash = 0;
+                screenFlashColor = '';
+                caughtJuiceItem = null;
+                fireworks = [];
+                for (let i = 0; i < 3; i++) {
+                    const item = createPlateItem();
+                    item.y = -60 - i * 70;
+                    fallingItems.push(item);
+                }
+            }
+
+            function startGame() {
+                initAudio();
+                stopBGM();
+                resetGame();
+                gameState = STATE.PLAYING;
+            }
+
+            function getRandomJuiceType() {
+                if (unlockedJuiceIndices.length === 0) return 0;
+                return unlockedJuiceIndices[Math.floor(Math.random() * unlockedJuiceIndices.length)];
+            }
+            function unlockNewJuiceType() {
+                const nextIndex = unlockedJuiceIndices.length;
+                if (nextIndex < JUICE_TYPES.length && !unlockedJuiceIndices.includes(nextIndex)) {
+                    unlockedJuiceIndices.push(nextIndex);
+                    unlockNotifyTimer = 90;
+                    unlockNotifyText = `新乾汁解锁：${JUICE_TYPES[nextIndex].name}`;
+                    sfxUnlock();
+                    forceSpawnJuiceType = nextIndex;
+                    screenFlash = 15;
+                    screenFlashColor = JUICE_TYPES[nextIndex].liquidColor;
+                }
+            }
+            function checkUnlockMilestones() {
+                if (score > lastUnlockScore && score % 10 === 0 && score < TARGET_SCORE) {
+                    const milestone = score / 10;
+                    const targetUnlockIndex = milestone - 1;
+                    if (targetUnlockIndex < JUICE_TYPES.length && !unlockedJuiceIndices.includes(targetUnlockIndex)) {
+                        unlockNewJuiceType();
+                        lastUnlockScore = score;
+                    }
+                }
+            }
+
+            function handleCatch(item) {
+                if (item.type === 'plate') {
+                    score++;
+                    comboCount++;
+                    comboTimer = 40;
+                    sfxCatch();
+                    spawnParticles(item.x, item.y, 12, '#ff8c2d', 4, 22, 3);
+                    spawnSparkles(item.x, item.y, 6);
+                    fallSpeed = BASE_FALL_SPEED + score * SPEED_INCREMENT;
+                    spawnInterval = Math.max(SPAWN_INTERVAL_MIN, SPAWN_INTERVAL_BASE - score * 0.35);
+                    checkUnlockMilestones();
+                    if (score >= TARGET_SCORE) {
+                        gameState = STATE.WIN_ANIM;
+                        winAnimTimer = winAnimDuration;
+                        sfxWin();
+                        spawnParticles(playerX, PLAYER_Y - 30, 40, '#ffd700', 8, 50, 5);
+                        spawnSparkles(playerX, PLAYER_Y - 30, 30);
+                    }
+                } else if (item.type === 'juice') {
+                    caughtJuiceItem = item;
+                    gameState = STATE.FAIL_ANIM;
+                    failAnimTimer = failAnimDuration;
+                    shakeIntensity = 20;
+                    shakeTimer = 30;
+                    sfxFail();
+                    const jt = JUICE_TYPES[item.juiceTypeIndex];
+                    spawnParticles(item.x, item.y, 50, jt.liquidColor, 6, 45, 4);
+                    screenFlash = 20;
+                    screenFlashColor = jt.liquidColor;
+                }
+            }
+
+            function checkCollisions() {
+                const px = playerX, py = PLAYER_Y;
+                const pw = PLAYER_WIDTH, ph = PLAYER_HEIGHT;
+                const cx = px - pw / 2 + 8;
+                const cy = py - ph / 2 + 5;
+                const cw = pw - 16, ch = ph - 10;
+                for (let i = fallingItems.length - 1; i >= 0; i--) {
+                    const item = fallingItems[i];
+                    const ix = item.x - item.width / 2;
+                    const iy = item.y - item.height / 2;
+                    if (cx < ix + item.width && cx + cw > ix && cy < iy + item.height && cy + ch > iy) {
+                        handleCatch(item);
+                        fallingItems.splice(i, 1);
+                        return;
+                    }
+                    if (item.y > GAME_HEIGHT + 60) {
+                        if (item.type === 'juice') {
+                            sfxJuiceMiss();
+                            spawnParticles(item.x, GAME_HEIGHT, 15, '#888888', 3, 15, 2);
+                        }
+                        fallingItems.splice(i, 1);
+                    }
+                }
+            }
+
+            function updateFallingItems() {
+                for (const item of fallingItems) {
+                    item.y += item.speed;
+                    item.wobble += item.wobbleSpeed;
+                    item.x += Math.sin(item.wobble) * item.wobbleAmp;
+                    if (item.type === 'plate') item.rotation += item.rotSpeed;
+                    if (item.type === 'juice') item.glowPulse = (item.glowPulse + 0.06) % (Math.PI * 2);
+                    const hw = item.width / 2;
+                    if (item.x < hw) item.x = hw;
+                    if (item.x > GAME_WIDTH - hw) item.x = GAME_WIDTH - hw;
+                }
+            }
+
+            function spawnFallingItem() {
+                const JUICE_CHANCE = 1 / 6;
+                if (forceSpawnJuiceType >= 0) {
+                    fallingItems.push(createJuiceItem(forceSpawnJuiceType));
+                    forceSpawnJuiceType = -1;
+                    return;
+                }
+                if (Math.random() < JUICE_CHANCE && unlockedJuiceIndices.length > 0) {
+                    fallingItems.push(createJuiceItem(getRandomJuiceType()));
+                } else {
+                    fallingItems.push(createPlateItem());
+                }
+            }
+
+            function update() {
+                // 烟花生成（胜利相关状态）
+                if ((gameState === STATE.WIN_ANIM || gameState === STATE.VICTORY) && frameCount % 20 === 0) {
+                    const colors = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#ff922b', '#ff6bff', '#ffffff', '#00ffcc', '#ff00aa'];
+                    const color = colors[Math.floor(Math.random() * colors.length)];
+                    fireworks.push(createFirework(
+                        40 + Math.random() * (GAME_WIDTH - 80),
+                        GAME_HEIGHT - 80 - Math.random() * 300,
+                        color
+                    ));
+                }
+                updateFireworks();
+
+                if (gameState === STATE.FAIL_ANIM) {
+                    failAnimTimer--;
+                    if (shakeTimer > 0) { shakeTimer--; shakeIntensity *= 0.88; } else shakeIntensity = 0;
+                    if (screenFlash > 0) screenFlash--;
+                    updateParticles();
+                    if (failAnimTimer <= 0) gameState = STATE.GAME_OVER;
+                    return;
+                }
+                if (gameState === STATE.WIN_ANIM) {
+                    winAnimTimer--;
+                    updateParticles();
+                    if (winAnimTimer > 100 && Math.random() < 0.3) {
+                        const item = createPlateItem();
+                        item.speed *= 0.5;
+                        fallingItems.push(item);
+                    }
+                    for (let i = fallingItems.length - 1; i >= 0; i--) {
+                        fallingItems[i].y += fallingItems[i].speed * 0.5;
+                        if (fallingItems[i].y > GAME_HEIGHT + 60) fallingItems.splice(i, 1);
+                    }
+                    if (winAnimTimer <= 0) {
+                        gameState = STATE.VICTORY;
+                        playBGM();
+                    }
+                    return;
+                }
+                if (gameState !== STATE.PLAYING) return;
+
+                if (unlockNotifyTimer > 0) unlockNotifyTimer--;
+                if (screenFlash > 0) screenFlash--;
+
+                const moveSpeed = 8;
+                if (keysPressed['ArrowLeft'] || keysPressed['KeyA'] || mobileLeftPressed) targetPlayerX -= moveSpeed;
+                if (keysPressed['ArrowRight'] || keysPressed['KeyD'] || mobileRightPressed) targetPlayerX += moveSpeed;
+                if (touchActive) targetPlayerX = touchX;
+                if (mouseInCanvas && !touchActive && !keysPressed['ArrowLeft'] && !keysPressed['ArrowRight'] && !keysPressed['KeyA'] && !keysPressed['KeyD']) {
+                    targetPlayerX = mouseX;
+                }
+                playerX += (targetPlayerX - playerX) * 0.35;
+                const halfPW = PLAYER_WIDTH / 2;
+                if (playerX < halfPW) playerX = halfPW;
+                if (playerX > GAME_WIDTH - halfPW) playerX = GAME_WIDTH - halfPW;
+
+                spawnTimer++;
+                if (spawnTimer >= spawnInterval) {
+                    spawnTimer = 0;
+                    spawnFallingItem();
+                }
+                updateFallingItems();
+                checkCollisions();
+                updateParticles();
+                if (comboTimer > 0) {
+                    comboTimer--;
+                    if (comboTimer <= 0) comboCount = 0;
+                }
+            }
+
+            // ==================== 绘制函数 ====================
+            function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius) {
+                let rot = Math.PI / 2 * 3;
+                let x = cx, y = cy;
+                const step = Math.PI / spikes;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy - outerRadius);
+                for (let i = 0; i < spikes; i++) {
+                    x = cx + Math.cos(rot) * outerRadius;
+                    y = cy + Math.sin(rot) * outerRadius;
+                    ctx.lineTo(x, y);
+                    rot += step;
+                    x = cx + Math.cos(rot) * innerRadius;
+                    y = cy + Math.sin(rot) * innerRadius;
+                    ctx.lineTo(x, y);
+                    rot += step;
+                }
+                ctx.lineTo(cx, cy - outerRadius);
+                ctx.closePath();
+                ctx.fillStyle = '#ffd700';
+                ctx.fill();
+            }
+
+            function drawBackground(ctx) {
+                const grad = ctx.createLinearGradient(0, 0, 0, GAME_HEIGHT);
+                grad.addColorStop(0, '#3d1c00');
+                grad.addColorStop(0.3, '#5a2a08');
+                grad.addColorStop(0.6, '#4a1f04');
+                grad.addColorStop(1, '#2a0d00');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                ctx.fillStyle = 'rgba(0,0,0,0.15)';
+                for (let y = 0; y < GAME_HEIGHT; y += 50) ctx.fillRect(0, y, GAME_WIDTH, 1);
+                for (let x = 0; x < GAME_WIDTH; x += 60) ctx.fillRect(x, 0, 1, GAME_HEIGHT);
+                const tableGrad = ctx.createLinearGradient(0, GAME_HEIGHT - 120, 0, GAME_HEIGHT);
+                tableGrad.addColorStop(0, '#6b3a20');
+                tableGrad.addColorStop(0.1, '#8b5a3c');
+                tableGrad.addColorStop(0.3, '#5c3317');
+                tableGrad.addColorStop(1, '#3a1a08');
+                ctx.fillStyle = tableGrad;
+                ctx.fillRect(0, GAME_HEIGHT - 120, GAME_WIDTH, 120);
+                ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(0, GAME_HEIGHT - 118);
+                ctx.lineTo(GAME_WIDTH, GAME_HEIGHT - 118);
+                ctx.stroke();
+                for (let i = 0; i < 8; i++) {
+                    const fx = 40 + i * 55;
+                    const fy = GAME_HEIGHT - 70;
+                    const glow = 0.3 + Math.sin(frameCount * 0.1 + i) * 0.2;
+                    const glowGrad = ctx.createRadialGradient(fx, fy, 5, fx, fy, 25);
+                    glowGrad.addColorStop(0, `rgba(255,140,30,${glow})`);
+                    glowGrad.addColorStop(1, 'rgba(255,60,10,0)');
+                    ctx.fillStyle = glowGrad;
+                    ctx.beginPath();
+                    ctx.arc(fx, fy, 25, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            function drawPlayer(ctx) {
+                const px = playerX, py = PLAYER_Y;
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.beginPath();
+                ctx.ellipse(0, 8, PLAYER_WIDTH / 2 - 4, 10, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(-16, 8, 10, 18);
+                ctx.fillRect(6, 8, 10, 18);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-18, 22, 14, 8);
+                ctx.fillRect(4, 22, 14, 8);
+                ctx.fillStyle = '#e74c3c';
+                ctx.fillRect(-17, 23, 12, 6);
+                ctx.fillRect(5, 23, 12, 6);
+                ctx.fillStyle = '#3498db';
+                ctx.fillRect(-14, -8, 28, 20);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-8, -6, 16, 16);
+                ctx.fillStyle = '#f5c6a0';
+                ctx.fillRect(-22, -4, 10, 8);
+                ctx.fillRect(12, -4, 10, 8);
+                ctx.fillStyle = '#f5c6a0';
+                ctx.beginPath();
+                ctx.arc(0, -14, 12, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(0, -17, 13, Math.PI, Math.PI * 2);
+                ctx.fill();
+                ctx.fillRect(-15, -19, 30, 6);
+                ctx.fillRect(-10, -25, 26, 7);
+                ctx.fillStyle = '#e8e8e8';
+                ctx.fillRect(-8, -24, 22, 5);
+                ctx.fillStyle = '#1a1a1a';
+                ctx.beginPath();
+                ctx.arc(-4, -16, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(4, -16, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#1a1a1a';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.arc(0, -10, 5, 0.2, Math.PI - 0.2);
+                ctx.stroke();
+                const trayY = -20;
+                ctx.fillStyle = '#d4a574';
+                ctx.beginPath();
+                ctx.roundRect(-26, trayY - 4, 52, 10, 5);
+                ctx.fill();
+                ctx.fillStyle = '#e8c9a0';
+                ctx.beginPath();
+                ctx.roundRect(-24, trayY - 2, 48, 6, 3);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                ctx.fillRect(-18, trayY - 1, 30, 2);
+                ctx.restore();
+            }
+
+            // ==================== 修改3：倒地动画 ====================
+            function drawPlayerFallen(ctx, x, y) {
+                ctx.save();
+                ctx.translate(x, y + 30);
+                ctx.rotate(-Math.PI / 2.2);
+                // 阴影
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.beginPath();
+                ctx.ellipse(0, 25, 35, 10, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // 腿
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(-16, 8, 10, 18);
+                ctx.fillRect(6, 8, 10, 18);
+                // 鞋
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-18, 22, 14, 8);
+                ctx.fillRect(4, 22, 14, 8);
+                ctx.fillStyle = '#e74c3c';
+                ctx.fillRect(-17, 23, 12, 6);
+                ctx.fillRect(5, 23, 12, 6);
+                // 身体
+                ctx.fillStyle = '#3498db';
+                ctx.fillRect(-14, -8, 28, 20);
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(-8, -6, 16, 16);
+                // 手
+                ctx.fillStyle = '#f5c6a0';
+                ctx.fillRect(-22, -4, 10, 8);
+                ctx.fillRect(12, -4, 10, 8);
+                // 头
+                ctx.fillStyle = '#f5c6a0';
+                ctx.beginPath();
+                ctx.arc(0, -14, 12, 0, Math.PI * 2);
+                ctx.fill();
+                // 头发
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(0, -17, 13, Math.PI, Math.PI * 2);
+                ctx.fill();
+                ctx.fillRect(-15, -19, 30, 6);
+                ctx.fillRect(-10, -25, 26, 7);
+                ctx.fillStyle = '#e8e8e8';
+                ctx.fillRect(-8, -24, 22, 5);
+                // 眼睛变成 × ×
+                ctx.strokeStyle = '#1a1a1a';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-7, -16); ctx.lineTo(-1, -12);
+                ctx.moveTo(-1, -16); ctx.lineTo(-7, -12);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(1, -16); ctx.lineTo(7, -12);
+                ctx.moveTo(7, -16); ctx.lineTo(1, -12);
+                ctx.stroke();
+                // 嘴变成波浪线（难受）
+                ctx.beginPath();
+                ctx.arc(0, -8, 4, 0, Math.PI, false);
+                ctx.stroke();
+                // 托盘掉落
+                ctx.fillStyle = '#d4a574';
+                ctx.beginPath();
+                ctx.roundRect(20, 15, 40, 8, 4);
+                ctx.fill();
+                ctx.restore();
+
+                // 眩晕星星在头顶旋转
+                for (let i = 0; i < 3; i++) {
+                    const angle = frameCount * 0.1 + i * (Math.PI * 2 / 3);
+                    const r = 22 + Math.sin(frameCount * 0.05 + i) * 4;
+                    const sx = x + Math.cos(angle) * r;
+                    const sy = y - 25 + Math.sin(angle * 2) * 4;
+                    drawStar(ctx, sx, sy, 5, 6, 3);
+                }
+                // 中毒绿色雾气
+                const mistAlpha = 0.15 + Math.sin(frameCount * 0.08) * 0.1;
+                const mistGrad = ctx.createRadialGradient(x, y, 10, x, y, 50);
+                mistGrad.addColorStop(0, `rgba(126, 224, 58, ${mistAlpha})`);
+                mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = mistGrad;
+                ctx.beginPath();
+                ctx.arc(x, y, 50, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawPlateItem(ctx, item) {
+                ctx.save();
+                ctx.translate(item.x, item.y);
+                ctx.rotate(item.rotation);
+                ctx.fillStyle = 'rgba(0,0,0,0.25)';
+                ctx.beginPath();
+                ctx.ellipse(2, 4, item.width / 2, item.height / 2 - 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#f8f0e0';
+                ctx.strokeStyle = '#c0a880';
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, item.width / 2, item.height / 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#efe0c8';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, item.width / 2 - 5, item.height / 2 - 4, 0, 0, Math.PI * 2);
+                ctx.fill();
+                const meatW = item.width * 0.7, meatH = item.height * 0.6;
+                const meatGrad = ctx.createLinearGradient(0, -meatH / 2, 0, meatH / 2);
+                meatGrad.addColorStop(0, '#c0392b');
+                meatGrad.addColorStop(0.5, '#e87050');
+                meatGrad.addColorStop(1, '#7d2015');
+                ctx.fillStyle = meatGrad;
+                ctx.beginPath();
+                ctx.roundRect(-meatW / 2, -meatH / 2, meatW, meatH, 5);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(60,15,5,0.5)';
+                ctx.lineWidth = 2;
+                for (let sy = -meatH / 2 + 6; sy < meatH / 2; sy += 7) {
+                    ctx.beginPath();
+                    ctx.moveTo(-meatW / 2 + 4, sy);
+                    ctx.lineTo(meatW / 2 - 4, sy);
+                    ctx.stroke();
+                }
+                ctx.fillStyle = '#f5f0e8';
+                ctx.beginPath();
+                ctx.roundRect(-2, -meatH / 2 - 1, 4, meatH + 2, 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(255,200,150,0.35)';
+                ctx.beginPath();
+                ctx.ellipse(-3, -2, 6, 3.5, -0.2, 0, Math.PI * 2);
+                ctx.fill();
+                const steamAlpha = 0.2 + Math.sin(frameCount * 0.15 + item.x * 0.1) * 0.15;
+                ctx.fillStyle = `rgba(255,255,255,${steamAlpha})`;
+                ctx.beginPath();
+                ctx.arc(-2, -meatH / 2 - 6, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(3, -meatH / 2 - 11, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            function drawJuiceItem(ctx, item) {
+                const jt = JUICE_TYPES[item.juiceTypeIndex];
+                ctx.save();
+                ctx.translate(item.x, item.y);
+                const glowAlpha = 0.3 + Math.sin(item.glowPulse) * 0.2;
+                const glowGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 30);
+                glowGrad.addColorStop(0, jt.liquidColor.replace(')', `, ${glowAlpha})`).replace('rgb', 'rgba'));
+                glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = glowGrad;
+                ctx.beginPath();
+                ctx.arc(0, 0, 30, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(0,0,0,0.35)';
+                ctx.beginPath();
+                ctx.ellipse(2, 3, item.width / 2, item.height / 2, 0, 0, Math.PI * 2);
+                ctx.fill();
+                if (jt.cupType === 'coffee') {
+                    ctx.fillStyle = '#f5f0e8';
+                    ctx.beginPath();
+                    ctx.moveTo(-14, -10);
+                    ctx.lineTo(-12, 16);
+                    ctx.lineTo(12, 16);
+                    ctx.lineTo(14, -10);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.strokeStyle = '#ccc5b8';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    ctx.strokeStyle = '#e8e0d5';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(15, 4, 9, -0.8, 1.2);
+                    ctx.stroke();
+                    ctx.strokeStyle = '#ccc5b8';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                    ctx.fillStyle = jt.liquidColor;
+                    ctx.beginPath();
+                    ctx.roundRect(-13, -6, 26, 18, 2);
+                    ctx.fill();
+                    ctx.fillStyle = jt.liquidColor.replace(')', ', 0.7)').replace('rgb', 'rgba');
+                    ctx.beginPath();
+                    ctx.ellipse(0, -6, 12, 3, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    const sa = 0.2 + Math.sin(frameCount * 0.2) * 0.1;
+                    ctx.fillStyle = `rgba(200,200,200,${sa})`;
+                    ctx.beginPath();
+                    ctx.arc(-3, -14, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(3, -19, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillStyle = 'rgba(220,230,240,0.5)';
+                    ctx.strokeStyle = 'rgba(180,200,220,0.8)';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(-13, -14);
+                    ctx.lineTo(-11, 18);
+                    ctx.lineTo(11, 18);
+                    ctx.lineTo(13, -14);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.fillStyle = 'rgba(200,215,230,0.5)';
+                    ctx.fillRect(-12, 14, 24, 5);
+                    ctx.strokeRect(-12, 14, 24, 5);
+                    const liquidGrad = ctx.createLinearGradient(0, -6, 0, 16);
+                    liquidGrad.addColorStop(0, jt.liquidColor);
+                    liquidGrad.addColorStop(1, jt.liquidColor.replace(')', ', 0.7)').replace('rgb', 'rgba'));
+                    ctx.fillStyle = liquidGrad;
+                    ctx.beginPath();
+                    ctx.roundRect(-11, -8, 22, 22, 1);
+                    ctx.fill();
+                    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                    ctx.beginPath();
+                    ctx.ellipse(-2, -7, 7, 2.5, -0.2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+                    ctx.fillRect(-10, -10, 4, 24);
+                    ctx.fillRect(7, -8, 3, 20);
+                    const bubbleAlpha = 0.4 + Math.sin(frameCount * 0.3 + item.x) * 0.2;
+                    ctx.fillStyle = `rgba(255,255,255,${bubbleAlpha})`;
+                    ctx.beginPath();
+                    ctx.arc(-3, 4, 1.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(4, 8, 1, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(-1, 11, 1.2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.font = 'bold 10px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('☠', 0, -16);
+                ctx.restore();
+            }
+
+            function drawHUD(ctx) {
+                ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                ctx.beginPath();
+                ctx.roundRect(GAME_WIDTH / 2 - 70, 10, 140, 50, 12);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,180,80,0.7)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 13px "Microsoft YaHei","Arial"';
+                ctx.textAlign = 'center';
+                ctx.fillText('🔥 烤肉', GAME_WIDTH / 2, 30);
+                ctx.fillStyle = '#ffcc00';
+                ctx.font = 'bold 22px "Arial"';
+                ctx.fillText(`${score} / ${TARGET_SCORE}`, GAME_WIDTH / 2, 54);
+                const progBarY = 66;
+                const progBarW = 120;
+                const progBarH = 6;
+                const progX = GAME_WIDTH / 2 - progBarW / 2;
+                ctx.fillStyle = 'rgba(0,0,0,0.5)';
+                ctx.fillRect(progX, progBarY, progBarW, progBarH);
+                const progress = Math.min(1, score / TARGET_SCORE);
+                const progGrad = ctx.createLinearGradient(progX, 0, progX + progBarW, 0);
+                progGrad.addColorStop(0, '#ff6b00');
+                progGrad.addColorStop(1, '#ffd700');
+                ctx.fillStyle = progGrad;
+                ctx.fillRect(progX, progBarY, progBarW * progress, progBarH);
+                ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(progX, progBarY, progBarW, progBarH);
+                if (comboCount > 3 && comboTimer > 0) {
+                    const alpha = Math.min(1, comboTimer / 20);
+                    ctx.fillStyle = `rgba(255,200,50,${alpha})`;
+                    ctx.font = 'bold 16px "Microsoft YaHei","Arial"';
+                    ctx.fillText(`🔥 ${comboCount}连击！`, GAME_WIDTH / 2, 88);
+                }
+                if (unlockNotifyTimer > 0) {
+                    const alpha = Math.min(1, unlockNotifyTimer / 30);
+                    ctx.fillStyle = `rgba(255,255,100,${alpha})`;
+                    ctx.font = 'bold 16px "Microsoft YaHei","Arial"';
+                    ctx.fillText(unlockNotifyText, GAME_WIDTH / 2, 110);
+                }
+                if (unlockedJuiceIndices.length > 0) {
+                    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+                    ctx.font = '11px "Microsoft YaHei","Arial"';
+                    const names = unlockedJuiceIndices.map(i => JUICE_TYPES[i].name).join(' · ');
+                    ctx.fillText(`已登场乾汁：${names}`, GAME_WIDTH / 2, 125);
+                }
+            }
+
+            function drawFailAnimation(ctx) {
+                const progress = 1 - (failAnimTimer / failAnimDuration);
+                const alpha = Math.min(1, progress * 2);
+                ctx.fillStyle = `rgba(0,0,0,${alpha * 0.6})`;
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                if (caughtJuiceItem && progress < 0.6) {
+                    const jt = JUICE_TYPES[caughtJuiceItem.juiceTypeIndex];
+                    const splashRadius = progress * GAME_WIDTH;
+                    const splashAlpha = Math.max(0, 1 - progress / 0.6);
+                    const splashGrad = ctx.createRadialGradient(
+                        caughtJuiceItem.x, caughtJuiceItem.y, 0,
+                        caughtJuiceItem.x, caughtJuiceItem.y, splashRadius
+                    );
+                    splashGrad.addColorStop(0, jt.liquidColor.replace(')', `, ${splashAlpha})`).replace('rgb', 'rgba'));
+                    splashGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = splashGrad;
+                    ctx.beginPath();
+                    ctx.arc(caughtJuiceItem.x, caughtJuiceItem.y, splashRadius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                if (progress > 0.2 && progress < 0.7 && caughtJuiceItem) {
+                    const jt = JUICE_TYPES[caughtJuiceItem.juiceTypeIndex];
+                    const greenAlpha = (1 - Math.abs(progress - 0.45) / 0.25) * 0.5;
+                    ctx.fillStyle = jt.liquidColor.replace(')', `, ${greenAlpha})`).replace('rgb', 'rgba');
+                    ctx.beginPath();
+                    ctx.arc(playerX, PLAYER_Y, 40, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                if (progress > 0.3) {
+                    const textAlpha = Math.min(1, (progress - 0.3) / 0.4);
+                    ctx.fillStyle = `rgba(255,255,255,${textAlpha})`;
+                    ctx.font = 'bold 36px "Microsoft YaHei","Arial"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('💀 乾汁中毒！', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 20);
+                    ctx.fillStyle = `rgba(255,200,200,${textAlpha})`;
+                    ctx.font = '18px "Microsoft YaHei","Arial"';
+                    ctx.fillText('你接到了乾汁...', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 25);
+                    ctx.fillText(`已接烤肉: ${score} 盘`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 50);
+                }
+                if (progress > 0.7) {
+                    const retryAlpha = Math.min(1, (progress - 0.7) / 0.3);
+                    ctx.fillStyle = `rgba(255,220,150,${retryAlpha})`;
+                    ctx.font = 'bold 16px "Microsoft YaHei","Arial"';
+                    const bounce = Math.sin(frameCount * 0.15) * 5;
+                    ctx.fillText('点击屏幕重新挑战', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 90 + bounce);
+                }
+            }
+
+            function drawWinAnimation(ctx) {
+                const progress = 1 - (winAnimTimer / winAnimDuration);
+                const alpha = Math.min(1, progress * 1.5);
+                const glowGrad = ctx.createRadialGradient(GAME_WIDTH / 2, GAME_HEIGHT / 2, 50,
+                    GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH);
+                glowGrad.addColorStop(0, `rgba(255,215,0,${alpha * 0.4})`);
+                glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = glowGrad;
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                if (progress > 0.15 && progress < 0.8) {
+                    for (let i = 0; i < 5; i++) {
+                        const fx = GAME_WIDTH * 0.15 + i * GAME_WIDTH * 0.18;
+                        const fy = 150 + Math.sin(i * 1.7 + frameCount * 0.08) * 80;
+                        const burstAlpha = (1 - Math.abs(progress - 0.4) / 0.3) * 0.6;
+                        if (burstAlpha > 0) {
+                            const colors = ['#ff6b6b', '#ffd93d', '#6bcb77', '#4d96ff', '#ff922b'];
+                            const burstGrad = ctx.createRadialGradient(fx, fy, 2, fx, fy, 40);
+                            burstGrad.addColorStop(0, colors[i]);
+                            burstGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                            ctx.fillStyle = burstGrad;
+                            ctx.globalAlpha = burstAlpha;
+                            ctx.beginPath();
+                            ctx.arc(fx, fy, 40, 0, Math.PI * 2);
+                            ctx.fill();
+                            ctx.globalAlpha = 1;
+                        }
+                    }
+                }
+                if (progress > 0.2) {
+                    const textAlpha = Math.min(1, (progress - 0.2) / 0.5);
+                    const bounce = Math.sin(frameCount * 0.12) * 8;
+                    ctx.fillStyle = `rgba(255,215,0,${textAlpha})`;
+                    ctx.font = 'bold 40px "Microsoft YaHei","Arial"';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('🎉 大获全胜！', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 30 + bounce);
+                    ctx.fillStyle = `rgba(255,255,255,${textAlpha})`;
+                    ctx.font = 'bold 20px "Microsoft YaHei","Arial"';
+                    ctx.fillText('成功接到 70 盘烤肉！', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 15);
+                    ctx.fillText('乾贞治生日快乐！🎂', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 45);
+                }
+                if (progress > 0.7) {
+                    const retryAlpha = Math.min(1, (progress - 0.7) / 0.3);
+                    ctx.fillStyle = `rgba(255,255,255,${retryAlpha})`;
+                    ctx.font = '15px "Microsoft YaHei","Arial"';
+                    const b2 = Math.sin(frameCount * 0.15) * 4;
+                    ctx.fillText('点击屏幕再来一局', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 85 + b2);
+                }
+            }
+
+            function drawTitleScreen(ctx) {
+                drawBackground(ctx);
+                ctx.fillStyle = 'rgba(0,0,0,0.55)';
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                const titleY = 200;
+                titleBounce = Math.sin(frameCount * 0.06) * 10;
+                const titleGlow = ctx.createRadialGradient(GAME_WIDTH / 2, titleY, 20, GAME_WIDTH / 2, titleY, 180);
+                titleGlow.addColorStop(0, 'rgba(255,180,60,0.5)');
+                titleGlow.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = titleGlow;
+                ctx.beginPath();
+                ctx.arc(GAME_WIDTH / 2, titleY, 180, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ff6b1a';
+                ctx.font = 'bold 44px "Microsoft YaHei","Arial"';
+                ctx.textAlign = 'center';
+                ctx.fillText('🍖 烤肉王子 🍖', GAME_WIDTH / 2, titleY + titleBounce);
+                ctx.fillStyle = '#ffd700';
+                ctx.font = 'bold 20px "Microsoft YaHei","Arial"';
+                ctx.fillText('乾汁大作战', GAME_WIDTH / 2, titleY + 38 + titleBounce);
+                ctx.fillStyle = '#fff';
+                ctx.font = '15px "Microsoft YaHei","Arial"';
+                ctx.fillText('6月3日 · 乾贞治生日快乐 🎂', GAME_WIDTH / 2, titleY + 70);
+                const infoY = 400;
+                ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                ctx.beginPath();
+                ctx.roundRect(40, infoY - 15, GAME_WIDTH - 80, 200, 15);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,180,80,0.6)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 16px "Microsoft YaHei","Arial"';
+                ctx.fillText('📋 游戏规则', GAME_WIDTH / 2, infoY + 15);
+                ctx.font = '14px "Microsoft YaHei","Arial"';
+                ctx.fillText('🥩 移动托盘接住盘子里的烤肉', GAME_WIDTH / 2, infoY + 45);
+                ctx.fillText('🧪 乾汁会一直随机掉落，务必避开！', GAME_WIDTH / 2, infoY + 70);
+                ctx.fillText('💀 接到乾汁 = 失败', GAME_WIDTH / 2, infoY + 95);
+                ctx.fillText('🏆 成功接住70盘烤肉 = 胜利！', GAME_WIDTH / 2, infoY + 120);
+                ctx.fillText('每10盘解锁新乾汁：蔬菜汁→处罚茶→咖啡→可乐→终极乾汁', GAME_WIDTH / 2, infoY + 148);
+                const btnY = 640;
+                const btnPulse = Math.sin(frameCount * 0.08) * 0.15 + 0.85;
+                ctx.fillStyle = `rgba(255,120,30,${btnPulse})`;
+                ctx.beginPath();
+                ctx.roundRect(GAME_WIDTH / 2 - 90, btnY - 22, 180, 50, 25);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 20px "Microsoft YaHei","Arial"';
+                ctx.fillText('🎮 开始游戏', GAME_WIDTH / 2, btnY + 10);
+                ctx.fillStyle = 'rgba(255,255,255,0.7)';
+                ctx.font = '12px "Microsoft YaHei","Arial"';
+                ctx.fillText('🖱 鼠标移动 / 键盘← → / 触屏滑动', GAME_WIDTH / 2, btnY + 50);
+                ctx.fillText('📱 移动端可使用底部按钮', GAME_WIDTH / 2, btnY + 68);
+                ctx.font = '28px Arial';
+                ctx.fillText('🥩', GAME_WIDTH / 2 - 80, 310);
+                ctx.fillText('🍖', GAME_WIDTH / 2 + 70, 310);
+                ctx.fillText('🧪', GAME_WIDTH / 2 - 100, 330);
+                ctx.fillText('☠', GAME_WIDTH / 2 + 95, 330);
+            }
+
+            function drawGameOverScreen(ctx) {
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                ctx.fillStyle = '#ff4444';
+                ctx.font = 'bold 34px "Microsoft YaHei","Arial"';
+                ctx.textAlign = 'center';
+                ctx.fillText('游戏结束', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 30);
+                ctx.fillStyle = '#fff';
+                ctx.font = '18px "Microsoft YaHei","Arial"';
+                ctx.fillText(`接到 ${score} 盘烤肉`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 15);
+                ctx.fillText('被乾汁击倒了...', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 42);
+                const bounce = Math.sin(frameCount * 0.1) * 4;
+                ctx.fillStyle = '#ffd700';
+                ctx.font = 'bold 17px "Microsoft YaHei","Arial"';
+                ctx.fillText('点击屏幕重新挑战', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 85 + bounce);
+            }
+
+            function drawVictoryScreen(ctx) {
+                ctx.fillStyle = 'rgba(0,0,0,0.65)';
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                const glowGrad = ctx.createRadialGradient(GAME_WIDTH / 2, GAME_HEIGHT / 2, 30,
+                    GAME_WIDTH / 2, GAME_HEIGHT / 2, 250);
+                glowGrad.addColorStop(0, 'rgba(255,215,0,0.3)');
+                glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = glowGrad;
+                ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                ctx.fillStyle = '#ffd700';
+                ctx.font = 'bold 38px "Microsoft YaHei","Arial"';
+                ctx.textAlign = 'center';
+                ctx.fillText('🏆 胜利！🏆', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 35);
+                ctx.fillStyle = '#fff';
+                ctx.font = '19px "Microsoft YaHei","Arial"';
+                ctx.fillText('成功收集 70 盘烤肉！', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 10);
+                ctx.fillText('乾贞治生日快乐！🎂', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 38);
+                const bounce = Math.sin(frameCount * 0.1) * 4;
+                ctx.fillStyle = '#ffcc00';
+                ctx.font = 'bold 16px "Microsoft YaHei","Arial"';
+                ctx.fillText('点击屏幕再来一局', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 80 + bounce);
+            }
+
+            function render() {
+                ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                let shakeX = 0, shakeY = 0;
+                if (shakeTimer > 0 && shakeIntensity > 0.3) {
+                    shakeX = (Math.random() - 0.5) * shakeIntensity;
+                    shakeY = (Math.random() - 0.5) * shakeIntensity;
+                }
+                ctx.save();
+                ctx.translate(shakeX, shakeY);
+
+                if (gameState === STATE.TITLE) {
+                    drawTitleScreen(ctx);
+                } else {
+                    drawBackground(ctx);
+                    for (const item of fallingItems) {
+                        if (item.type === 'plate') drawPlateItem(ctx, item);
+                        else if (item.type === 'juice') drawJuiceItem(ctx, item);
+                    }
+
+                    // ==================== 修改3：失败时显示倒地动画 ====================
+                    if (gameState === STATE.FAIL_ANIM) {
+                        if (failAnimTimer > failAnimDuration * 0.3) {
+                            drawPlayer(ctx);
+                        } else {
+                            drawPlayerFallen(ctx, playerX, PLAYER_Y);
+                        }
+                    } else if (gameState === STATE.GAME_OVER) {
+                        drawPlayerFallen(ctx, playerX, PLAYER_Y);
+                    } else if (gameState !== STATE.WIN_ANIM || winAnimTimer > winAnimDuration * 0.3) {
+                        drawPlayer(ctx);
+                    }
+
+                    drawParticles(ctx);
+                    drawFireworks(ctx);
+
+                    if (screenFlash > 0 && screenFlashColor) {
+                        const flashAlpha = (screenFlash / 25) * 0.35;
+                        ctx.fillStyle = screenFlashColor.replace(')', `, ${flashAlpha})`).replace('rgb', 'rgba');
+                        ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+                    }
+                    if (gameState === STATE.PLAYING) {
+                        drawHUD(ctx);
+                    }
+                    if (gameState === STATE.FAIL_ANIM) drawFailAnimation(ctx);
+                    if (gameState === STATE.WIN_ANIM) drawWinAnimation(ctx);
+                    if (gameState === STATE.GAME_OVER) drawGameOverScreen(ctx);
+                    if (gameState === STATE.VICTORY) drawVictoryScreen(ctx);
+                }
+                ctx.restore();
+            }
+
+            function gameLoop() {
+                frameCount++;
+                update();
+                render();
+                requestAnimationFrame(gameLoop);
+            }
+
+            // ==================== 输入 ====================
+            function handlePointerDown(e) {
+                initAudio();
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = GAME_WIDTH / rect.width;
+                let gameX, gameY;
+                if (e.touches && e.touches.length > 0) {
+                    gameX = (e.touches[0].clientX - rect.left) * scaleX;
+                    gameY = (e.touches[0].clientY - rect.top) * (GAME_HEIGHT / rect.height);
+                    touchActive = true;
+                    touchX = gameX;
+                } else {
+                    gameX = (e.clientX - rect.left) * scaleX;
+                    gameY = (e.clientY - rect.top) * (GAME_HEIGHT / rect.height);
+                    mouseInCanvas = true;
+                    mouseX = gameX;
+                }
+                if (gameState === STATE.TITLE) { startGame(); return; }
+                if (gameState === STATE.GAME_OVER || gameState === STATE.VICTORY) { startGame(); return; }
+            }
+            function handlePointerMove(e) {
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = GAME_WIDTH / rect.width;
+                if (e.touches && e.touches.length > 0) {
+                    mouseX = (e.touches[0].clientX - rect.left) * scaleX;
+                    touchX = mouseX;
+                    touchActive = true;
+                } else if (!touchActive) {
+                    mouseX = (e.clientX - rect.left) * scaleX;
+                    mouseInCanvas = true;
+                }
+            }
+            function handlePointerUp(e) {
+                if (e.touches && e.touches.length === 0) touchActive = false;
+                if (e.type === 'mouseup' || e.type === 'mouseleave') mouseInCanvas = false;
+            }
+
+            canvas.addEventListener('mousedown', handlePointerDown);
+            canvas.addEventListener('mousemove', handlePointerMove);
+            canvas.addEventListener('mouseup', handlePointerUp);
+            canvas.addEventListener('mouseleave', () => { mouseInCanvas = false; });
+            canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handlePointerDown(e); }, { passive: false });
+            canvas.addEventListener('touchmove', (e) => { e.preventDefault(); handlePointerMove(e); }, { passive: false });
+            canvas.addEventListener('touchend', handlePointerUp);
+            canvas.addEventListener('touchcancel', () => { touchActive = false; });
+
+            document.addEventListener('keydown', (e) => {
+                initAudio();
+                keysPressed[e.code] = true;
+                if (e.code === 'Space' || e.code === 'Enter') {
+                    if (gameState === STATE.TITLE) startGame();
+                    if (gameState === STATE.GAME_OVER || gameState === STATE.VICTORY) startGame();
+                }
+            });
+            document.addEventListener('keyup', (e) => { keysPressed[e.code] = false; });
+
+            btnLeft.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                initAudio();
+                mobileLeftPressed = true;
+                if (gameState === STATE.TITLE) startGame();
+                if (gameState === STATE.GAME_OVER || gameState === STATE.VICTORY) startGame();
+            });
+            btnLeft.addEventListener('pointerup', (e) => { e.preventDefault(); mobileLeftPressed = false; });
+            btnLeft.addEventListener('pointerleave', () => { mobileLeftPressed = false; });
+            btnRight.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                initAudio();
+                mobileRightPressed = true;
+                if (gameState === STATE.TITLE) startGame();
+                if (gameState === STATE.GAME_OVER || gameState === STATE.VICTORY) startGame();
+            });
+            btnRight.addEventListener('pointerup', (e) => { e.preventDefault(); mobileRightPressed = false; });
+            btnRight.addEventListener('pointerleave', () => { mobileRightPressed = false; });
+
+            document.addEventListener('dblclick', (e) => {
+                if (e.target.closest('#game-wrapper')) e.preventDefault();
+            }, { passive: false });
+
+            function init() {
+                resizeCanvas();
+                window.addEventListener('resize', resizeCanvas);
+                window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 100));
+                if (/Android|iPhone|iPad|iPod|webOS/i.test(navigator.userAgent) || ('ontouchstart' in window && window.innerWidth < 768)) {
+                    mobileControls.style.display = 'flex';
+                }
+                if (!ctx.roundRect) {
+                    ctx.roundRect = function(x, y, w, h, r) {
+                        if (typeof r === 'number') r = { tl: r, tr: r, br: r, bl: r };
+                        ctx.beginPath();
+                        ctx.moveTo(x + r.tl, y);
+                        ctx.lineTo(x + w - r.tr, y);
+                        ctx.quadraticCurveTo(x + w, y, x + w, y + r.tr);
+                        ctx.lineTo(x + w, y + h - r.br);
+                        ctx.quadraticCurveTo(x + w, y + h, x + w - r.br, y + h);
+                        ctx.lineTo(x + r.bl, y + h);
+                        ctx.quadraticCurveTo(x, y + h, x, y + h - r.bl);
+                        ctx.lineTo(x, y + r.tl);
+                        ctx.quadraticCurveTo(x, y, x + r.tl, y);
+                        ctx.closePath();
+                    };
+                }
+                gameLoop();
+            }
+
+            init();
+            console.log('🍖 烤肉王子 - 乾汁大作战 3.0');
+            console.log('🎂 乾贞治生日快乐！BGM：生日快乐歌');
+        })();
+    </script>
+</body>
+</html>
